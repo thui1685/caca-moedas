@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Caça-Moedas</title>
+<style>
+  :root { --bg:#1d2a3a; --panel:#14202d; --text:#f2ead7; --coin:#ffc83d; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 12px;
+    background: var(--bg); color: var(--text);
+    font-family: "Trebuchet MS", "Segoe UI", sans-serif;
+  }
+  h1 { margin: 0; font-size: 1.6rem; letter-spacing: .02em; }
+  canvas {
+    width: min(94vw, 720px); height: auto; background: var(--panel);
+    border: 4px solid #3b516b; border-radius: 6px; touch-action: none;
+  }
+  p { margin: 0; opacity: .8; font-size: .95rem; text-align: center; }
+</style>
+</head>
+<body>
+  <h1>Caça-Moedas</h1>
+  <canvas id="jogo" width="720" height="480"></canvas>
+  <p>Mova com as setas ou WASD (no celular, arraste o dedo). Pegue moedas e fuja das lesmas!</p>
+
+<script>
+// ===== Configuração =====
+const canvas = document.getElementById("jogo");
+const ctx = canvas.getContext("2d");
+const W = canvas.width, H = canvas.height;
+const MOEDAS_POR_NIVEL = 5;
+
+// ===== Estado do jogo =====
+let jogador, moeda, inimigos, particulas, textos;
+let pontos, nivel, vidas, recorde, estado; // estado: "jogando" | "fim"
+recorde = Number(safeGet("recorde")) || 0;
+
+const teclas = {};
+let alvoToque = null;
+
+function safeGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
+function safeSet(k, v) { try { localStorage.setItem(k, v); } catch {} }
+
+function iniciar() {
+  jogador = { x: W / 2, y: H / 2, tam: 28, vel: 3.2, invencivel: 0 };
+  inimigos = [];
+  particulas = [];
+  textos = [];
+  pontos = 0; nivel = 1; vidas = 3;
+  estado = "jogando";
+  novaMoeda();
+}
+
+// ===== Moeda =====
+function novaMoeda() {
+  do {
+    moeda = { x: 40 + Math.random() * (W - 80), y: 70 + Math.random() * (H - 110), r: 12, fase: 0 };
+  } while (distancia(moeda, jogador) < 100);
+}
+
+function distancia(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+
+// ===== O que acontece quando pega a moeda =====
+function pegarMoeda() {
+  pontos++;
+  tocarSom(660, 0.08);
+  explosao(moeda.x, moeda.y, "#ffc83d", 14);
+  textos.push({ t: "+1", x: moeda.x, y: moeda.y, vida: 40 });
+
+  if (pontos % MOEDAS_POR_NIVEL === 0) subirNivel();
+  novaMoeda();
+}
+
+function subirNivel() {
+  nivel++;
+  jogador.vel += 0.25;            // personagem fica mais rápido
+  criarInimigo();                 // e aparece uma nova lesma
+  tocarSom(990, 0.2);
+  explosao(jogador.x, jogador.y, "#7be0ad", 30);
+  textos.push({ t: "NÍVEL " + nivel + "!", x: W / 2, y: H / 2, vida: 80, grande: true });
+}
+
+function criarInimigo() {
+  const lado = Math.random() < 0.5 ? 40 : W - 40;
+  inimigos.push({
+    x: lado, y: 100 + Math.random() * (H - 200), r: 16,
+    vx: (Math.random() < 0.5 ? -1 : 1) * (1 + nivel * 0.2),
+    vy: (Math.random() < 0.5 ? -1 : 1) * (1 + nivel * 0.2),
+  });
+}
+
+// ===== Efeitos =====
+function explosao(x, y, cor, n) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, v = 1 + Math.random() * 3;
+    particulas.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, vida: 30 + Math.random() * 15, cor });
+  }
+}
+
+let audioCtx;
+function tocarSom(freq, dur) {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const osc = audioCtx.createOscillator(), g = audioCtx.createGain();
+    osc.type = "square"; osc.frequency.value = freq;
+    g.gain.value = 0.05;
+    osc.connect(g); g.connect(audioCtx.destination);
+    osc.start(); osc.stop(audioCtx.currentTime + dur);
+  } catch {}
+}
+
+// ===== Atualização (lógica) =====
+function atualizar() {
+  if (estado !== "jogando") return;
+
+  // Movimento por teclado
+  let dx = 0, dy = 0;
+  if (teclas["arrowleft"] || teclas["a"]) dx -= 1;
+  if (teclas["arrowright"] || teclas["d"]) dx += 1;
+  if (teclas["arrowup"] || teclas["w"]) dy -= 1;
+  if (teclas["arrowdown"] || teclas["s"]) dy += 1;
+
+  // Movimento por toque: vai em direção ao dedo
+  if (alvoToque) {
+    const d = distancia(alvoToque, jogador);
+    if (d > 6) { dx = (alvoToque.x - jogador.x) / d; dy = (alvoToque.y - jogador.y) / d; }
+  }
+
+  const norma = Math.hypot(dx, dy) || 1;
+  jogador.x += (dx / norma) * jogador.vel * (dx || dy ? 1 : 0);
+  jogador.y += (dy / norma) * jogador.vel * (dx || dy ? 1 : 0);
+  jogador.x = Math.max(jogador.tam / 2, Math.min(W - jogador.tam / 2, jogador.x));
+  jogador.y = Math.max(jogador.tam / 2 + 50, Math.min(H - jogador.tam / 2, jogador.y));
+  if (jogador.invencivel > 0) jogador.invencivel--;
+
+  // Colisão com a moeda
+  moeda.fase += 0.1;
+  if (distancia(jogador, moeda) < jogador.tam / 2 + moeda.r) pegarMoeda();
+
+  // Inimigos
+  for (const e of inimigos) {
+    e.x += e.vx; e.y += e.vy;
+    if (e.x < e.r || e.x > W - e.r) e.vx *= -1;
+    if (e.y < e.r + 50 || e.y > H - e.r) e.vy *= -1;
+
+    if (jogador.invencivel === 0 && distancia(jogador, e) < jogador.tam / 2 + e.r - 4) {
+      vidas--;
+      jogador.invencivel = 90;
+      tocarSom(150, 0.25);
+      explosao(jogador.x, jogador.y, "#ff6b6b", 20);
+      if (vidas <= 0) fimDeJogo();
+    }
+  }
+
+  // Partículas e textos
+  particulas.forEach(p => { p.x += p.vx; p.y += p.vy; p.vida--; });
+  particulas = particulas.filter(p => p.vida > 0);
+  textos.forEach(t => { t.y -= 0.7; t.vida--; });
+  textos = textos.filter(t => t.vida > 0);
+}
+
+function fimDeJogo() {
+  estado = "fim";
+  if (pontos > recorde) { recorde = pontos; safeSet("recorde", recorde); }
+}
+
+// ===== Desenho =====
+function desenhar() {
+  ctx.clearRect(0, 0, W, H);
+
+  // Chão quadriculado
+  for (let y = 50; y < H; y += 40)
+    for (let x = 0; x < W; x += 40) {
+      ctx.fillStyle = ((x + y) / 40) % 2 ? "#182635" : "#1a2a3b";
+      ctx.fillRect(x, y, 40, 40);
+    }
+
+  // Barra superior (HUD)
+  ctx.fillStyle = "#0e1822"; ctx.fillRect(0, 0, W, 50);
+  ctx.fillStyle = "#f2ead7"; ctx.font = "bold 20px sans-serif"; ctx.textAlign = "left";
+  ctx.fillText("Moedas: " + pontos, 16, 32);
+  ctx.textAlign = "center"; ctx.fillText("Nível " + nivel, W / 2, 32);
+  ctx.textAlign = "right"; ctx.fillText("Vidas: " + "♥".repeat(Math.max(vidas, 0)), W - 16, 32);
+
+  // Moeda (gira usando a largura)
+  const larg = Math.abs(Math.cos(moeda.fase)) * moeda.r + 2;
+  ctx.fillStyle = "#ffc83d"; ctx.strokeStyle = "#b8860b"; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.ellipse(moeda.x, moeda.y, larg, moeda.r, 0, 0, Math.PI * 2);
+  ctx.fill(); ctx.stroke();
+
+  // Inimigos (lesmas)
+  for (const e of inimigos) {
+    ctx.fillStyle = "#c06ad8";
+    ctx.beginPath(); ctx.arc(e.x, e.y, e.r, Math.PI, 0); ctx.lineTo(e.x + e.r, e.y + e.r * 0.6);
+    ctx.lineTo(e.x - e.r, e.y + e.r * 0.6); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.fillRect(e.x - 8, e.y - 6, 5, 6); ctx.fillRect(e.x + 3, e.y - 6, 5, 6);
+  }
+
+  // Jogador (pisca quando machucado)
+  if (!(jogador.invencivel > 0 && Math.floor(jogador.invencivel / 6) % 2)) {
+    const s = jogador.tam;
+    ctx.fillStyle = "#5fb4ff"; ctx.fillRect(jogador.x - s / 2, jogador.y - s / 2, s, s);
+    ctx.fillStyle = "#14202d";
+    ctx.fillRect(jogador.x - 7, jogador.y - 5, 4, 6); ctx.fillRect(jogador.x + 3, jogador.y - 5, 4, 6);
+    ctx.fillRect(jogador.x - 5, jogador.y + 6, 10, 2);
+  }
+
+  // Partículas
+  for (const p of particulas) { ctx.fillStyle = p.cor; ctx.fillRect(p.x, p.y, 4, 4); }
+
+  // Textos flutuantes
+  ctx.textAlign = "center";
+  for (const t of textos) {
+    ctx.globalAlpha = Math.min(1, t.vida / 30);
+    ctx.fillStyle = t.grande ? "#7be0ad" : "#ffc83d";
+    ctx.font = t.grande ? "bold 40px sans-serif" : "bold 18px sans-serif";
+    ctx.fillText(t.t, t.x, t.y);
+  }
+  ctx.globalAlpha = 1;
+
+  // Tela de fim de jogo
+  if (estado === "fim") {
+    ctx.fillStyle = "rgba(10,16,24,.85)"; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#f2ead7"; ctx.textAlign = "center";
+    ctx.font = "bold 44px sans-serif"; ctx.fillText("Fim de jogo", W / 2, H / 2 - 30);
+    ctx.font = "22px sans-serif";
+    ctx.fillText("Moedas: " + pontos + "   Recorde: " + recorde, W / 2, H / 2 + 10);
+    ctx.fillText("Pressione Enter (ou toque) para jogar de novo", W / 2, H / 2 + 50);
+  }
+}
+
+// ===== Loop principal =====
+function loop() { atualizar(); desenhar(); requestAnimationFrame(loop); }
+
+// ===== Controles =====
+addEventListener("keydown", e => {
+  const k = e.key.toLowerCase();
+  teclas[k] = true;
+  if (k.startsWith("arrow")) e.preventDefault();
+  if (k === "enter" && estado === "fim") iniciar();
+});
+addEventListener("keyup", e => { teclas[e.key.toLowerCase()] = false; });
+
+function posicaoNoCanvas(e) {
+  const r = canvas.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * (W / r.width), y: (e.clientY - r.top) * (H / r.height) };
+}
+canvas.addEventListener("pointerdown", e => {
+  if (estado === "fim") { iniciar(); return; }
+  alvoToque = posicaoNoCanvas(e);
+});
+canvas.addEventListener("pointermove", e => { if (alvoToque) alvoToque = posicaoNoCanvas(e); });
+addEventListener("pointerup", () => { alvoToque = null; });
+
+iniciar();
+loop();
+</script>
+</body>
+</html>
